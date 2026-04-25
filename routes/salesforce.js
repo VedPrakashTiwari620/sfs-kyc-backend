@@ -218,23 +218,37 @@ router.post('/kyc/photo', async (req, res) => {
     );
 
     if (!searchRes.data.records?.length) {
-      return res.status(404).json({ error: `Loan ${loanNo} not found in Salesforce` });
+      return res.status(404).json({ error: `Loan '${loanNo}' not found in Salesforce` });
     }
 
     const loanId = searchRes.data.records[0].Id;
+    console.log('[SF] Found Loan record:', loanId);
 
-    // 2. Update Latitude & Longitude fields on Loan_Application__c
-    await axios.patch(
-      `${instance_url}/services/data/v59.0/sobjects/Loan_Application__c/${loanId}`,
-      {
-        Applicant_Latitude__c: latitude || '',
-        Applicant_Longitude__c: longitude || '',
-      },
-      { headers }
-    );
+    // 2. Update Lat/Lng fields — non-blocking (try multiple field name options)
+    const latLngPayloads = [
+      // Try with correct spelling first
+      { Applicant_Latitude__c: latitude || '', Applicant_Longitude__c: longitude || '' },
+      // Try with the typo version (as seen in SF setup screenshot)
+      { Applicant_Latitude__c: latitude || '', Applicant_Longtute__c: longitude || '' },
+    ];
+
+    let latLngSaved = false;
+    for (const payload of latLngPayloads) {
+      try {
+        await axios.patch(
+          `${instance_url}/services/data/v59.0/sobjects/Loan_Application__c/${loanId}`,
+          payload,
+          { headers }
+        );
+        console.log('[SF] Lat/Lng updated with payload:', Object.keys(payload));
+        latLngSaved = true;
+        break;
+      } catch (e) {
+        console.warn('[SF] Lat/Lng field attempt failed:', e.response?.data?.[0]?.message);
+      }
+    }
 
     // 3. Upload photo as ContentVersion (attachment linked to Loan record)
-    // Strip data URI prefix if present
     const base64Data = photoBase64.replace(/^data:image\/\w+;base64,/, '');
 
     const contentVersionRes = await axios.post(
@@ -252,15 +266,17 @@ router.post('/kyc/photo', async (req, res) => {
 
     res.json({
       success: true,
-      message: 'Photo and GPS saved to Salesforce',
+      message: 'Photo saved to Salesforce' + (latLngSaved ? ' with GPS coordinates' : ' (GPS fields not found)'),
       loanId,
       contentVersionId: contentVersionRes.data.id,
+      latLngSaved,
     });
   } catch (error) {
     console.error('[SF] Photo upload error:', error.response?.data || error.message);
     res.status(500).json({ error: 'Failed to upload photo to Salesforce', detail: error.response?.data });
   }
 });
+
 
 module.exports = router;
 
