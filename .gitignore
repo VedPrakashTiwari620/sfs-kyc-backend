@@ -1,0 +1,6 @@
+node_modules/
+.env
+*.log
+firebase-service-account.json
+RENDER_DEPLOY.md
+.DS_Store
