@@ -224,29 +224,24 @@ router.post('/kyc/photo', async (req, res) => {
     const loanId = searchRes.data.records[0].Id;
     console.log('[SF] Found Loan record:', loanId);
 
-    // 2. Update Lat/Lng fields — non-blocking (try multiple field name options)
-    const latLngPayloads = [
-      // Try with correct spelling first
-      { Applicant_Latitude__c: latitude || '', Applicant_Longitude__c: longitude || '' },
-      // Try with the typo version (as seen in SF setup screenshot)
-      { Applicant_Latitude__c: latitude || '', Applicant_Longtute__c: longitude || '' },
-    ];
-
+    // 2. Update Lat/Lng fields on Loan_Application__c
+    // Note: SF field name has typo — Applicant_Longitute__c (not Longitude)
     let latLngSaved = false;
-    for (const payload of latLngPayloads) {
-      try {
-        await axios.patch(
-          `${instance_url}/services/data/v59.0/sobjects/Loan_Application__c/${loanId}`,
-          payload,
-          { headers }
-        );
-        console.log('[SF] Lat/Lng updated with payload:', Object.keys(payload));
-        latLngSaved = true;
-        break;
-      } catch (e) {
-        console.warn('[SF] Lat/Lng field attempt failed:', e.response?.data?.[0]?.message);
-      }
+    try {
+      await axios.patch(
+        `${instance_url}/services/data/v59.0/sobjects/Loan_Application__c/${loanId}`,
+        {
+          Applicant_Latitude__c: latitude || '',
+          Applicant_Longitute__c: longitude || '',  // exact SF API name (typo)
+        },
+        { headers }
+      );
+      latLngSaved = true;
+      console.log('[SF] Lat/Lng updated successfully');
+    } catch (e) {
+      console.warn('[SF] Lat/Lng update failed:', e.response?.data?.[0]?.message);
     }
+
 
     // 3. Upload photo as ContentVersion (attachment linked to Loan record)
     const base64Data = photoBase64.replace(/^data:image\/\w+;base64,/, '');
