@@ -198,5 +198,69 @@ router.post('/kyc/qr', async (req, res) => {
   }
 });
 
+// POST /kyc/photo — Upload applicant photo + GPS to Salesforce
+router.post('/kyc/photo', async (req, res) => {
+  const { loanNo, photoBase64, latitude, longitude } = req.body;
+
+  if (!loanNo || !photoBase64) {
+    return res.status(400).json({ error: 'loanNo and photoBase64 are required' });
+  }
+
+  try {
+    const { access_token, instance_url } = await getSalesforceAccessToken();
+    const headers = { Authorization: `Bearer ${access_token}`, 'Content-Type': 'application/json' };
+
+    // 1. Find the Loan_Application__c record by Name
+    const query = `SELECT Id, Name FROM Loan_Application__c WHERE Name = '${loanNo}' LIMIT 1`;
+    const searchRes = await axios.get(
+      `${instance_url}/services/data/v59.0/query?q=${encodeURIComponent(query)}`,
+      { headers }
+    );
+
+    if (!searchRes.data.records?.length) {
+      return res.status(404).json({ error: `Loan ${loanNo} not found in Salesforce` });
+    }
+
+    const loanId = searchRes.data.records[0].Id;
+
+    // 2. Update Latitude & Longitude fields on Loan_Application__c
+    await axios.patch(
+      `${instance_url}/services/data/v59.0/sobjects/Loan_Application__c/${loanId}`,
+      {
+        Applicant_Latitude__c: latitude || '',
+        Applicant_Longitude__c: longitude || '',
+      },
+      { headers }
+    );
+
+    // 3. Upload photo as ContentVersion (attachment linked to Loan record)
+    // Strip data URI prefix if present
+    const base64Data = photoBase64.replace(/^data:image\/\w+;base64,/, '');
+
+    const contentVersionRes = await axios.post(
+      `${instance_url}/services/data/v59.0/sobjects/ContentVersion`,
+      {
+        Title: `Applicant_Photo_${loanNo}_${Date.now()}`,
+        PathOnClient: `applicant_photo_${loanNo}.jpg`,
+        VersionData: base64Data,
+        FirstPublishLocationId: loanId,
+      },
+      { headers }
+    );
+
+    console.log('[SF] Photo uploaded, ContentVersion ID:', contentVersionRes.data.id);
+
+    res.json({
+      success: true,
+      message: 'Photo and GPS saved to Salesforce',
+      loanId,
+      contentVersionId: contentVersionRes.data.id,
+    });
+  } catch (error) {
+    console.error('[SF] Photo upload error:', error.response?.data || error.message);
+    res.status(500).json({ error: 'Failed to upload photo to Salesforce', detail: error.response?.data });
+  }
+});
+
 module.exports = router;
 
